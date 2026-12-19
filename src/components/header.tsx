@@ -34,15 +34,21 @@ export function Header() {
           <Logo />
           {!d ? null : me ? (
             <nav className="flex flex-wrap items-center gap-0.5" aria-label="Main">
-              <Link href="/jobs" className={link}>{me.role === "trader" ? "Find jobs" : "My jobs"}</Link>
+              {me.role === "admin" ? (
+                <Link href="/admin" className={link}>Admin</Link>
+              ) : (
+                <Link href="/jobs" className={link}>{me.role === "trader" ? "Find jobs" : "My jobs"}</Link>
+              )}
               {me.role === "customer" && <Link href="/jobs/new" className={link}>Post a job</Link>}
+              {me.role === "customer" && <Link href="/traders" className={link}>Find trades</Link>}
+              {me.role === "trader" && <Link href="/verification" className={link}>Checks</Link>}
               <Link href="/notifications" className={link}>
                 Alerts
                 {unread > 0 && (
                   <span className="ml-1 rounded-full bg-warn px-1.5 text-xs text-white" aria-label={`${unread} unread`}>{unread}</span>
                 )}
               </Link>
-              <Link href={`/profile/${me.id}`} className={link}>Profile</Link>
+              {me.role !== "admin" && <Link href={`/profile/${me.id}`} className={link}>Profile</Link>}
               <button
                 type="button"
                 className={link}
@@ -56,6 +62,7 @@ export function Header() {
             </nav>
           ) : (
             <nav className="flex items-center gap-2" aria-label="Main">
+              <Link href="/traders" className={link}>Find trades</Link>
               <Link href="/login" className="btn-secondary">Log in</Link>
               <Link href="/signup" className="btn-primary">Sign up</Link>
             </nav>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { WithMe } from "@/components/demo";
@@ -9,7 +9,11 @@ import { displayName, statsFor } from "@/lib/demo/store";
 import type { DemoData } from "@/lib/demo/seed";
 import { date, money, timeAgo, toPence } from "@/lib/format";
 import { Avatar, BackLink, CustomerTrust, Notice, Stars, StatusPill, TraderRating } from "@/components/ui";
-import type { Invoice, Job, PaymentMethod, Profile, Quote, Review } from "@/lib/types";
+import { CheckChips } from "@/components/checks";
+import { APP_NAME } from "@/lib/config";
+import type { Dispute, Invoice, Job, Profile, Quote, Review } from "@/lib/types";
+import { Messages } from "./messages";
+import { PayInvoice } from "./payment";
 
 type Submit = React.FormEvent<HTMLFormElement>;
 const fields = (e: Submit) => {
@@ -32,7 +36,8 @@ function JobDetail({ d, me }: { d: DemoData; me: Profile }) {
   const job = d.jobs.find((j) => j.id === id);
   const customer = job && d.profiles.find((p) => p.id === job.customer_id);
   const isCustomer = !!job && me.id === job.customer_id;
-  const visible = job && (isCustomer || me.role === "trader");
+  const isAdmin = me.role === "admin";
+  const visible = job && (isCustomer || me.role === "trader" || isAdmin);
   if (!job || !customer || !visible) {
     return (
       <div className="card flex flex-col items-start gap-3">
@@ -52,7 +57,7 @@ function JobDetail({ d, me }: { d: DemoData; me: Profile }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <BackLink href="/jobs">{isCustomer ? "My jobs" : "Jobs"}</BackLink>
+      <BackLink href={isAdmin ? "/admin" : "/jobs"}>{isAdmin ? "Admin" : isCustomer ? "My jobs" : "Jobs"}</BackLink>
       <Notice
         message={
           sp.get("posted") && job.status === "open"
@@ -70,6 +75,18 @@ function JobDetail({ d, me }: { d: DemoData; me: Profile }) {
           {job.trade} · {job.postcode} · {job.timing} · posted {timeAgo(job.created_at)}
         </p>
         <p className="whitespace-pre-line">{job.description}</p>
+        {job.photos && job.photos.length > 0 && (
+          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Photos">
+            {job.photos.map((src, i) => (
+              <li key={i}>
+                <a href={src} target="_blank" rel="noopener noreferrer">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- photos are local data URLs */}
+                  <img src={src} alt={`Photo ${i + 1} of the job`} className="aspect-square w-full rounded-xl object-cover" />
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
         {!isCustomer && (
           <div className="mt-1 flex flex-col gap-2 rounded-xl border border-brand/40 bg-brand-soft/40 p-3">
             <div className="flex items-center gap-3">
@@ -85,10 +102,29 @@ function JobDetail({ d, me }: { d: DemoData; me: Profile }) {
         )}
       </section>
 
-      {isCustomer ? (
+      {isAdmin ? (
+        <section className="flex flex-col gap-3">
+          <p className="card text-sm">
+            <b>Team view.</b> {quotes.length} {quotes.length === 1 ? "quote" : "quotes"}
+            {accepted && acceptedTrader ? `; accepted ${money(accepted.amount_pence)} from ${displayName(acceptedTrader)}` : ""}.
+          </p>
+          {invoice && <InvoiceCard invoice={invoice} />}
+        </section>
+      ) : isCustomer ? (
         <CustomerView d={d} job={job} quotes={quotes} accepted={accepted} invoice={invoice} sort={sp.get("sort")} />
       ) : (
         <TraderView me={me} job={job} myQuote={myQuote} isAssigned={isAssignedTrader} invoice={invoice} />
+      )}
+
+      <Messages d={d} me={me} job={job} initialThread={sp.get("thread")} />
+
+      {(isCustomer || isAssignedTrader) && job.status !== "open" && job.status !== "cancelled" && (
+        <Problem
+          d={d}
+          me={me}
+          job={job}
+          dispute={[...d.disputes].reverse().find((x) => x.job_id === job.id)}
+        />
       )}
 
       {invoice?.status === "paid" && (isCustomer || isAssignedTrader) && (
@@ -106,7 +142,7 @@ function JobDetail({ d, me }: { d: DemoData; me: Profile }) {
 }
 
 function LatestComment({ d, about }: { d: DemoData; about: string }) {
-  const r = [...d.reviews].filter((x) => x.reviewee_id === about && x.comment).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const r = [...d.reviews].filter((x) => x.reviewee_id === about && x.comment && !x.hidden).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
   if (!r) return null;
   const by = d.profiles.find((p) => p.id === r.reviewer_id);
   return (
@@ -170,6 +206,7 @@ function CustomerView({
                 <div className="min-w-0 flex-1">
                   <Link href={`/profile/${t.id}`} className="font-semibold hover:underline">{displayName(t)}</Link>
                   <div><TraderRating stats={statsFor(d, t.id)} /></div>
+                  <div className="mt-1"><CheckChips checks={d.checks} traderId={t.id} /></div>
                 </div>
                 <div className="text-right">
                   <div className="font-display text-2xl font-bold">{money(q.amount_pence)}</div>
@@ -179,7 +216,7 @@ function CustomerView({
               {q.message && <p className="text-sm text-gray-700">“{q.message}”</p>}
               {q.earliest_start && <p className="text-sm text-muted">Can start {date(q.earliest_start)}</p>}
               <div className="flex gap-2">
-                <Link href={`/profile/${t.id}`} className="btn-secondary flex-1">View profile</Link>
+                <Link href={`/jobs/${job.id}?thread=${t.id}#messages`} className="btn-secondary flex-1" replace>Message</Link>
                 <button type="button" onClick={() => demo.acceptQuote(q.id)} className="btn-primary flex-1">
                   Accept quote
                 </button>
@@ -206,6 +243,7 @@ function CustomerView({
           <div className="flex-1">
             <Link href={`/profile/${t.id}`} className="font-semibold hover:underline">{traderName}</Link>
             <div><TraderRating stats={statsFor(d, t.id)} /></div>
+            <div className="mt-1"><CheckChips checks={d.checks} traderId={t.id} /></div>
           </div>
           <div className="text-right">
             <div className="font-display text-xl font-bold">{money(accepted.amount_pence)}</div>
@@ -220,34 +258,7 @@ function CustomerView({
         </p>
       )}
       {invoice && <InvoiceCard invoice={invoice} />}
-      {invoice?.status === "unpaid" && (
-        <form
-          className="card flex flex-col gap-3"
-          onSubmit={(e) => {
-            const get = fields(e);
-            demo.payInvoice(invoice.id, get("method") as PaymentMethod);
-          }}
-        >
-          <fieldset className="flex flex-col gap-1">
-            <legend className="mb-2 font-semibold">How would you like to pay?</legend>
-            {[
-              ["card", "Debit or credit card", "Visa ending 4821 (simulated)"],
-              ["bank_transfer", "Bank transfer", "Open Banking (simulated)"],
-              ["cash", "Cash", "Pay the trader in person; they confirm they received it"],
-            ].map(([value, label, hint], i) => (
-              <label key={value} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl px-2 hover:bg-gray-50">
-                <input type="radio" name="method" value={value} defaultChecked={i === 0} className="h-5 w-5 accent-brand" />
-                <span>
-                  <span className="block font-medium">{label}</span>
-                  <span className="text-xs text-muted">{hint}</span>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-          <p className="text-xs text-muted">Paying by the due date keeps your Customer Trust rating high.</p>
-          <button className="btn-primary w-full">Pay {money(invoice.total_pence)}</button>
-        </form>
-      )}
+      {invoice?.status === "unpaid" && <PayInvoice invoice={invoice} />}
       {invoice?.status === "cash_pending" && (
         <p className="card flex items-center gap-3 text-sm text-muted">
           <span className="h-3 w-3 animate-pulse rounded-full bg-amber-500" aria-hidden="true" />
@@ -505,6 +516,75 @@ function ReviewSection({
           <Stars value={theirReview.rating} />
           {theirReview.comment && <p className="mt-1 text-sm">{theirReview.comment}</p>}
         </div>
+      )}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ problems
+
+const REASONS = ["Work not finished", "Poor quality work", "Didn't turn up", "Price changed", "Payment problem", "Something else"];
+
+function Problem({ d, me, job, dispute }: { d: DemoData; me: Profile; job: Job; dispute?: Dispute }) {
+  const [open, setOpen] = useState(false);
+  if (dispute?.status === "open") {
+    const byMe = dispute.raised_by === me.id;
+    return (
+      <section className="rounded-2xl border border-warn/30 bg-warn-soft p-4 text-sm text-warn">
+        <p className="font-semibold">Problem reported: {dispute.reason}</p>
+        <p className="mt-1">
+          {byMe ? "You" : displayName(d.profiles.find((p) => p.id === dispute.raised_by)!)} reported this on {date(dispute.created_at)}. The {APP_NAME} team is
+          looking into it and will contact you both, usually within one working day.
+        </p>
+        {dispute.details && <p className="mt-2 text-ink">“{dispute.details}”</p>}
+      </section>
+    );
+  }
+  return (
+    <section className="flex flex-col gap-3">
+      {dispute?.status === "resolved" && (
+        <p className="card text-sm">
+          <b>Problem resolved</b> on {date(dispute.resolved_at!)}: {dispute.resolution ?? "closed by the team"}
+        </p>
+      )}
+      {!open ? (
+        <div>
+          <button type="button" onClick={() => setOpen(true)} className="min-h-11 text-sm font-semibold text-muted underline-offset-2 hover:text-ink hover:underline">
+            Something wrong? Report a problem
+          </button>
+        </div>
+      ) : (
+        <form
+          className="card flex flex-col gap-4"
+          onSubmit={(e) => {
+            const get = fields(e);
+            demo.raiseDispute(job.id, me.id, get("reason"), get("details"));
+            setOpen(false);
+          }}
+        >
+          <h2 className="h2">Report a problem</h2>
+          <p className="text-sm text-muted">
+            Try messaging first; most problems are sorted that way. If not, the {APP_NAME} team will look at the quote, messages, photos and
+            invoice, and help you both reach a fair outcome.
+          </p>
+          <div>
+            <label htmlFor="reason" className="label">What&apos;s the problem?</label>
+            <select id="reason" name="reason" required defaultValue="" className="input">
+              <option value="" disabled>Choose one</option>
+              {REASONS.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="details" className="label">Tell us what happened</label>
+            <textarea id="details" name="details" required rows={4} maxLength={4000} className="textarea" />
+          </div>
+          <div className="flex gap-2">
+            <button className="btn-primary">Send to the {APP_NAME} team</button>
+            <button type="button" onClick={() => setOpen(false)} className="btn-secondary">Cancel</button>
+          </div>
+        </form>
       )}
     </section>
   );

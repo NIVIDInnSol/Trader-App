@@ -33,8 +33,9 @@ function SignUp() {
       postcode: get("postcode"),
       trade: get("trade"),
       business_name: get("business_name"),
+      email: get("email"),
     });
-    router.push(role === "customer" ? "/jobs/new?welcome=1" : "/jobs?welcome=1");
+    router.push(role === "customer" ? "/jobs/new?welcome=1" : "/verification");
   }
 
   return (

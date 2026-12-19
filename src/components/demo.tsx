@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { displayName, resetDemo, switchUser, useDemo } from "@/lib/demo/store";
 import type { DemoData } from "@/lib/demo/seed";
 import type { Profile } from "@/lib/types";
+import { APP_NAME } from "@/lib/config";
 
 /** Renders children with the demo data and signed-in user, or a prompt to sign in. */
 export function WithMe({ children }: { children: (d: DemoData, me: Profile) => React.ReactNode }) {
@@ -33,6 +34,8 @@ export function DemoBar() {
   if (!d) return <div className="h-11 bg-ink" />;
   const customers = d.profiles.filter((p) => p.role === "customer");
   const traders = d.profiles.filter((p) => p.role === "trader");
+  const team = d.profiles.filter((p) => p.role === "admin");
+  const emails = d.meId ? d.emails.filter((e) => e.user_id === d.meId).length : 0;
   return (
     <div className="bg-ink text-white">
       <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-xs">
@@ -43,7 +46,8 @@ export function DemoBar() {
           value={d.meId ?? ""}
           onChange={(e) => {
             switchUser(e.target.value || null);
-            router.push(e.target.value ? "/jobs" : "/");
+            const role = d.profiles.find((p) => p.id === e.target.value)?.role;
+            router.push(!e.target.value ? "/" : role === "admin" ? "/admin" : "/jobs");
           }}
           className="h-8 max-w-52 rounded-md border-0 bg-white/10 px-2 text-xs text-white [&>*]:text-ink"
         >
@@ -58,7 +62,17 @@ export function DemoBar() {
               <option key={p.id} value={p.id}>{displayName(p)}</option>
             ))}
           </optgroup>
+          <optgroup label={`${APP_NAME} team`}>
+            {team.map((p) => (
+              <option key={p.id} value={p.id}>{p.full_name}</option>
+            ))}
+          </optgroup>
         </select>
+        {d.meId && (
+          <Link href="/emails" className="min-h-8 rounded-md px-2 py-1 text-white/80 underline-offset-2 hover:text-white hover:underline">
+            Emails ({emails})
+          </Link>
+        )}
         <button
           type="button"
           onClick={() => {

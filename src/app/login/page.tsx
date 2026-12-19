@@ -53,6 +53,9 @@ export default function LoginPage() {
       </p>
       {group("customer", "Customers")}
       {group("trader", "Tradespeople")}
+      <p className="text-center text-sm">
+        <Link href="/forgot-password" className="font-semibold text-brand">Forgot your password?</Link>
+      </p>
       <p className="text-center text-sm text-muted">
         New here? <Link href="/signup" className="font-semibold text-brand">Create an account</Link>
       </p>

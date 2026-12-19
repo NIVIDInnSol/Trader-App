@@ -7,7 +7,9 @@
 
 import { useSyncExternalStore } from "react";
 import { DEMO_VERSION, seed, type DemoData } from "./seed";
-import type { Invoice, Job, PaymentMethod, Profile, Quote, Role, Stats } from "@/lib/types";
+import type { Check, CheckKind, CheckStatus, Invoice, Job, PaymentMethod, Profile, Quote, Role, Stats } from "@/lib/types";
+import { APP_NAME } from "@/lib/config";
+import { checkInfo } from "@/lib/checks";
 import { money } from "@/lib/format";
 
 const KEY = "fixfare-demo";
@@ -60,13 +62,22 @@ const uid = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? cry
 const now = () => new Date().toISOString();
 const later = (ms: number, fn: () => void) => setTimeout(fn, ms);
 
-function notify(d: DemoData, userId: string, message: string, link: string | null): DemoData {
+/** In-app alert plus the email we'd send (shown on the demo's Emails page). */
+function notify(d: DemoData, userId: string, message: string, link: string | null, subject?: string): DemoData {
   if (d.profiles.find((p) => p.id === userId)?.bot) return d; // nobody reads bots' alerts
   return {
     ...d,
     notifications: [{ id: uid(), user_id: userId, message, link, read: false, created_at: now() }, ...d.notifications],
+    emails: [{ id: uid(), user_id: userId, subject: subject ?? message, body: message, link, created_at: now() }, ...d.emails],
   };
 }
+
+function email(d: DemoData, userId: string, subject: string, body: string, link: string | null): DemoData {
+  return { ...d, emails: [{ id: uid(), user_id: userId, subject, body, link, created_at: now() }, ...d.emails] };
+}
+
+const admins = (d: DemoData) => d.profiles.filter((p) => p.role === "admin");
+const notifyTeam = (d: DemoData, message: string, link: string) => admins(d).reduce((acc, a) => notify(acc, a.id, message, link), d);
 
 const profile = (d: DemoData, id: string) => d.profiles.find((p) => p.id === id)!;
 export const displayName = (p: Pick<Profile, "full_name" | "business_name">) => p.business_name || p.full_name;
@@ -77,9 +88,10 @@ export function statsFor(d: DemoData, id: string): Stats {
   const p = profile(d, id);
   const h = p?.history ?? { rating: 0, reviews: 0, jobs: 0, onTime: 0, late: 0 };
   // sample reviews are already counted in the history numbers
-  const fresh = d.reviews.filter((r) => r.reviewee_id === id && !r.job_id.startsWith("old-"));
-  const count = h.reviews + fresh.length;
-  const sum = h.rating * h.reviews + fresh.reduce((s, r) => s + r.rating, 0);
+  const fresh = d.reviews.filter((r) => r.reviewee_id === id && !r.job_id.startsWith("old-") && !r.hidden);
+  const hiddenOld = d.reviews.filter((r) => r.reviewee_id === id && r.job_id.startsWith("old-") && r.hidden);
+  const count = h.reviews - hiddenOld.length + fresh.length;
+  const sum = h.rating * h.reviews - hiddenOld.reduce((s, r) => s + r.rating, 0) + fresh.reduce((s, r) => s + r.rating, 0);
   const paid = d.invoices.filter((i) => (i.trader_id === id || i.customer_id === id) && i.status === "paid");
   const asCustomer = d.invoices.filter((i) => i.customer_id === id);
   const today = new Date().toISOString().slice(0, 10);
@@ -105,9 +117,10 @@ export function register(input: {
   postcode: string;
   trade?: string;
   business_name?: string;
+  email?: string;
 }) {
   const id = uid();
-  update((d) => ({
+  update((d) => email({
     ...d,
     meId: id,
     profiles: [
@@ -120,11 +133,28 @@ export function register(input: {
         trade: input.role === "trader" ? input.trade ?? null : null,
         business_name: input.role === "trader" ? input.business_name || null : null,
         bio: null,
+        email: input.email?.toLowerCase() || undefined,
         created_at: now(),
       },
     ],
-  }));
+  },
+  id,
+  `Welcome to ${APP_NAME}`,
+  input.role === "trader"
+    ? `Hi ${input.full_name.split(" ")[0]}, welcome to ${APP_NAME}. Before customers see you as "Verified", add your photo ID and insurance. Registered with TrustMark, Gas Safe or another scheme? Add that too and it shows on every quote you send.`
+    : `Hi ${input.full_name.split(" ")[0]}, welcome to ${APP_NAME}. Post a job and local tradespeople will quote. You'll see each price next to the trader's rating and checks.`,
+  input.role === "trader" ? "/verification" : "/jobs/new",
+  ));
   return id;
+}
+
+/** Sends the reset email if the address belongs to an account. Always "succeeds" so emails can't be probed. */
+export function requestPasswordReset(address: string) {
+  const p = load().profiles.find((x) => x.email && x.email === address.trim().toLowerCase());
+  if (!p) return;
+  update((d) =>
+    email(d, p.id, `Reset your ${APP_NAME} password`, "Someone asked to reset the password for this account. If it was you, use the link below. It expires in 1 hour. If it wasn't you, ignore this email.", `/reset-password?account=${p.id}`),
+  );
 }
 
 export function switchUser(id: string | null) {
@@ -137,7 +167,7 @@ export function resetDemo() {
 
 // ------------------------------------------------------------------ jobs and quotes
 
-export function postJob(customerId: string, input: Pick<Job, "title" | "description" | "trade" | "postcode" | "timing">) {
+export function postJob(customerId: string, input: Pick<Job, "title" | "description" | "trade" | "postcode" | "timing" | "photos">) {
   const id = uid();
   update((d) => ({
     ...d,
@@ -368,4 +398,147 @@ export function leaveReview(reviewerId: string, jobId: string, rating: number, c
 
 export function markAllRead(userId: string) {
   update((d) => ({ ...d, notifications: d.notifications.map((n) => (n.user_id === userId ? { ...n, read: true } : n)) }));
+}
+
+// ------------------------------------------------------------------ messages
+
+const BOT_REPLIES = {
+  trader: [
+    "Thanks, that's helpful. I'll bring everything I need.",
+    "No problem. Any photos of the area would help me double-check the price.",
+    "Sounds good. I'll message you the day before to confirm a time.",
+  ],
+  customer: [
+    "Thanks for getting back to me. Parking is free on the street.",
+    "That works for me. Mornings are best.",
+    "Great, see you then.",
+  ],
+};
+
+export function sendMessage(jobId: string, traderId: string, senderId: string, body: string) {
+  const text = body.trim().slice(0, 2000);
+  const job = load().jobs.find((j) => j.id === jobId);
+  if (!text || !job) return;
+  const recipientId = senderId === traderId ? job.customer_id : traderId;
+  update((d) =>
+    notify(
+      { ...d, messages: [...d.messages, { id: uid(), job_id: jobId, trader_id: traderId, sender_id: senderId, body: text, created_at: now() }] },
+      recipientId,
+      `New message from ${displayName(profile(d, senderId))} about "${job.title}"`,
+      `/jobs/${jobId}?thread=${traderId}#messages`,
+    ),
+  );
+
+  const recipient = profile(load(), recipientId);
+  if (recipient.bot) {
+    const replies = BOT_REPLIES[recipient.role === "trader" ? "trader" : "customer"];
+    const sent = load().messages.filter((m) => m.job_id === jobId && m.trader_id === traderId && m.sender_id === recipientId).length;
+    later(2500, () => sendMessage(jobId, traderId, recipientId, replies[sent % replies.length]!));
+  }
+}
+
+// ------------------------------------------------------------------ trader checks
+
+export function submitCheck(traderId: string, kind: CheckKind, reference: string, document: string | null) {
+  const check: Check = {
+    id: uid(),
+    trader_id: traderId,
+    kind,
+    reference: reference.trim().slice(0, 200),
+    document,
+    status: "pending",
+    note: null,
+    submitted_at: now(),
+    checked_at: null,
+  };
+  update((d) =>
+    notifyTeam(
+      { ...d, checks: [...d.checks, check] },
+      `${displayName(profile(d, traderId))} added ${checkInfo(kind).title} for checking`,
+      "/admin",
+    ),
+  );
+}
+
+export function decideCheck(checkId: string, status: Exclude<CheckStatus, "pending">, note: string) {
+  const c = load().checks.find((x) => x.id === checkId);
+  if (!c || c.status !== "pending") return;
+  update((d) =>
+    notify(
+      { ...d, checks: d.checks.map((x) => (x.id === checkId ? { ...x, status, note: note.trim() || null, checked_at: now() } : x)) },
+      c.trader_id,
+      status === "verified"
+        ? `Your ${checkInfo(c.kind).title} check is complete. It now shows on your profile and quotes.`
+        : `We couldn't confirm your ${checkInfo(c.kind).title}.${note.trim() ? ` ${note.trim()}` : ""} Please check the details and try again.`,
+      "/verification",
+    ),
+  );
+}
+
+// ------------------------------------------------------------------ problems and disputes
+
+export function raiseDispute(jobId: string, raisedBy: string, reason: string, details: string) {
+  const d0 = load();
+  const job = d0.jobs.find((j) => j.id === jobId);
+  const quote = job && d0.quotes.find((q) => q.id === job.accepted_quote_id);
+  if (!job || !quote || d0.disputes.some((x) => x.job_id === jobId && x.status === "open")) return;
+  const otherId = raisedBy === job.customer_id ? quote.trader_id : job.customer_id;
+  update((d) => {
+    let next: DemoData = {
+      ...d,
+      disputes: [
+        ...d.disputes,
+        { id: uid(), job_id: jobId, raised_by: raisedBy, reason, details: details.trim().slice(0, 4000), status: "open", resolution: null, created_at: now(), resolved_at: null },
+      ],
+    };
+    next = notify(next, otherId, `${displayName(profile(d, raisedBy))} reported a problem with "${job.title}". The ${APP_NAME} team will be in touch.`, `/jobs/${jobId}`);
+    return notifyTeam(next, `Problem reported on "${job.title}": ${reason}`, "/admin");
+  });
+}
+
+export function resolveDispute(disputeId: string, resolution: string) {
+  const dispute = load().disputes.find((x) => x.id === disputeId);
+  const d0 = load();
+  const job = dispute && d0.jobs.find((j) => j.id === dispute.job_id);
+  const quote = job && d0.quotes.find((q) => q.id === job.accepted_quote_id);
+  if (!dispute || !job || !quote || dispute.status !== "open") return;
+  update((d) => {
+    let next: DemoData = {
+      ...d,
+      disputes: d.disputes.map((x) => (x.id === disputeId ? { ...x, status: "resolved", resolution: resolution.trim() || null, resolved_at: now() } : x)),
+    };
+    for (const id of [job.customer_id, quote.trader_id]) {
+      next = notify(next, id, `The problem with "${job.title}" has been resolved: ${resolution.trim() || "closed by the team"}`, `/jobs/${job.id}`);
+    }
+    return next;
+  });
+}
+
+// ------------------------------------------------------------------ reported reviews
+
+export function flagReview(reviewId: string, by: string, reason: string) {
+  const r = load().reviews.find((x) => x.id === reviewId);
+  if (!r || r.reviewee_id !== by || r.flag || r.hidden) return;
+  update((d) =>
+    notifyTeam(
+      { ...d, reviews: d.reviews.map((x) => (x.id === reviewId ? { ...x, flag: { by, reason: reason.trim().slice(0, 1000), created_at: now() } } : x)) },
+      `${displayName(profile(d, by))} reported a review as unfair`,
+      "/admin",
+    ),
+  );
+}
+
+export function decideFlag(reviewId: string, hide: boolean) {
+  const r = load().reviews.find((x) => x.id === reviewId);
+  if (!r?.flag) return;
+  update((d) =>
+    notify(
+      { ...d, reviews: d.reviews.map((x) => (x.id === reviewId ? { ...x, hidden: hide, flag: null } : x)) },
+      r.flag!.by,
+      hide
+        ? "We've removed the review you reported. It no longer counts towards your rating."
+        : "We looked at the review you reported. It meets our review rules, so it stays up.",
+      `/profile/${r.reviewee_id}`,
+    ),
+  );
 }

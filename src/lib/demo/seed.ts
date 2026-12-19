@@ -1,4 +1,4 @@
-import type { Invoice, Job, Notification, Profile, Quote, Review } from "@/lib/types";
+import type { Check, CheckKind, Dispute, Email, Invoice, Job, Message, Notification, Profile, Quote, Review } from "@/lib/types";
 
 export type DemoData = {
   version: number;
@@ -9,9 +9,13 @@ export type DemoData = {
   invoices: Invoice[];
   reviews: Review[];
   notifications: Notification[];
+  messages: Message[];
+  emails: Email[];
+  checks: Check[];
+  disputes: Dispute[];
 };
 
-export const DEMO_VERSION = 1;
+export const DEMO_VERSION = 2;
 
 const ago = (days: number, hours = 0) => new Date(Date.now() - (days * 24 + hours) * 3600_000).toISOString();
 const inDays = (days: number) => new Date(Date.now() + days * 86400_000).toISOString().slice(0, 10);
@@ -71,6 +75,10 @@ export function seed(): DemoData {
       trade: "Handyman", postcode: "SE14", created_at: ago(30),
       history: { rating: 4.1, reviews: 19, jobs: 23, onTime: 0, late: 0 },
     }),
+    person({
+      id: "a-team", role: "admin", full_name: "Fixfare team", bot: false,
+      bio: "Checks tradespeople, handles reported problems and reviews.",
+    }),
   ];
 
   const jobs: Job[] = [
@@ -118,6 +126,40 @@ export function seed(): DemoData {
     { id: "r7", job_id: "old-7", reviewer_id: "c-sarah", reviewee_id: "t-ella", rating: 5, comment: "New outdoor lights, neat job and certificate emailed the same day.", created_at: ago(20) },
     { id: "r8", job_id: "old-8", reviewer_id: "c-james", reviewee_id: "t-quickfix", rating: 4, comment: "Got the job done, a bit late arriving.", created_at: ago(12) },
   ];
+  // Alex disputes the review about late payment, so the team has something to look at.
+  reviews[3]!.flag = { by: "c-alex", reason: "The trader changed the job on the day. I paid once the extra work was agreed.", created_at: ago(2) };
 
-  return { version: DEMO_VERSION, meId: null, profiles, jobs, quotes, invoices: [], reviews, notifications: [] };
+  const check = (trader_id: string, kind: CheckKind, reference: string, days: number, status: Check["status"] = "verified", document: string | null = null): Check => ({
+    id: `k-${trader_id}-${kind}`, trader_id, kind, reference, document, status, note: null,
+    submitted_at: ago(days + 1), checked_at: status === "pending" ? null : ago(days),
+  });
+  const checks: Check[] = [
+    check("t-dan", "id", "UK passport", 300, "verified", "passport.jpg"),
+    check("t-dan", "insurance", "£2m public liability, expires 31 May 2027", 40, "verified", "insurance-2026.pdf"),
+    check("t-dan", "company", "Dan Okafor Plumbing Ltd · 10456789", 300),
+    check("t-dan", "trustmark", "TrustMark licence 2087341", 60),
+    check("t-priya", "id", "UK driving licence", 200, "verified", "licence.jpg"),
+    check("t-priya", "insurance", "£5m public liability, expires 1 Feb 2027", 80, "verified", "policy.pdf"),
+    check("t-priya", "gas_safe", "Gas Safe licence 612904", 30),
+    check("t-priya", "trustmark", "TrustMark licence 2211876", 90),
+    check("t-hughes", "id", "UK passport", 380, "verified", "passport.png"),
+    check("t-hughes", "insurance", "£1m public liability, expires 12 Oct 2027", 20, "verified", "hughes-insurance.pdf"),
+    check("t-hughes", "company", "Hughes & Son Ltd · 08812345", 380),
+    check("t-hughes", "bwc", "Buy With Confidence member 4417", 120),
+    check("t-ella", "id", "UK passport", 250, "verified", "passport.jpg"),
+    check("t-ella", "insurance", "£2m public liability, expires 3 Mar 2027", 60, "verified", "certificate.pdf"),
+    check("t-ella", "electrical", "NICEIC 604411", 60),
+    check("t-quickfix", "id", "UK driving licence", 28, "verified", "licence.jpg"),
+    check("t-quickfix", "insurance", "£1m public liability, expires 30 Nov 2027", 0, "pending", "quickfix-insurance.pdf"),
+  ];
+
+  const messages: Message[] = [
+    { id: "m1", job_id: "j-tap", trader_id: "t-dan", sender_id: "t-dan", body: "Hi Sarah, is the stopcock easy to get to? Usually under the sink.", created_at: ago(0, 4) },
+    { id: "m2", job_id: "j-tap", trader_id: "t-dan", sender_id: "c-sarah", body: "Yes, it's under the sink and works fine.", created_at: ago(0, 3) },
+  ];
+
+  return {
+    version: DEMO_VERSION, meId: null, profiles, jobs, quotes, invoices: [], reviews, notifications: [],
+    messages, emails: [], checks, disputes: [],
+  };
 }

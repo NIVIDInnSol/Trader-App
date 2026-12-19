@@ -17,8 +17,25 @@ The app name is set in one place, `src/lib/config.ts`, so it can be renamed late
 
 This version is a **sales demo with no database**. Everything is stored in the visitor's browser (`localStorage`), pre-filled with sample customers, tradespeople, jobs and reviews (`src/lib/demo/seed.ts`). Sample accounts reply automatically, so one person can walk through the whole flow:
 
-- as a customer: post a job → quotes arrive within seconds → accept one → the trader "finishes" and invoices → pay → leave a review (and receive one back);
-- as a tradesperson: quote on a sample customer's job → it's accepted → raise the invoice → it's paid → rate the customer.
+- as a customer: post a job (with photos) → quotes arrive within seconds → message a trader → accept one → the trader "finishes" and invoices → pay (test card) → leave a review (and receive one back);
+- as a tradesperson: add your checks → quote on a sample customer's job → it's accepted → raise the invoice → it's paid → rate the customer;
+- as the **Fixfare team** (admin): confirm trader checks, resolve reported problems, decide on reported reviews.
+
+### Features
+
+| Area | What it does | Where |
+|---|---|---|
+| Trader checks | Photo ID + insurance = **Verified**. TrustMark, Gas Safe, electrical scheme (NICEIC/NAPIT), Trading Standards (Buy With Confidence) and Companies House shown as "registered", with the date checked and a link to the official register. We never say another body "approved" a trader. | `/verification`, profiles, quote cards; list in `src/lib/checks.ts` |
+| Admin | Check queue, problem reports, reported reviews, headline numbers | `/admin` |
+| Messaging | One thread per job and trader; after a quote is accepted, only the chosen trader | job page |
+| Photos | Up to 4 per job, resized in the browser | post a job |
+| Search | Traders: by trade, postcode district/area and keyword. Customers: browse trades by trade, postcode, "Verified only". | `/jobs`, `/traders` |
+| Payments | Test-mode card form (4242 4242 4242 4242 pays, 4000 0000 0000 0002 is declined), bank transfer (simulated), cash | job page |
+| Problems | Customer or chosen trader reports a problem; the team resolves it and both are told | job page, `/admin` |
+| Reviews | The person reviewed can report a review as unfair; the team keeps or removes it (removed reviews stop counting) | profiles, `/admin` |
+| Emails | Every alert also creates the email we'd send; the demo shows them instead of sending | **Emails** link in the demo bar |
+| Password reset | Forgot-password and reset forms | `/forgot-password` |
+| Launch page | "Register your interest" page for homeowners and trades. **Not collecting yet**: not to be advertised until it's connected to the database and the privacy notice exists. | `/launch` |
 
 The dark **Demo** bar at the top switches between accounts and resets the sample data.
 
@@ -39,7 +56,7 @@ All writes go through Postgres functions (`supabase/migrations/…_init.sql`) th
 ## Set up the database version (`supabase-version` branch)
 
 1. Create a Supabase project (region: London, `eu-west-2`).
-2. Run `supabase/migrations/20261115000000_init.sql` in the SQL editor (or `supabase db push`).
+2. Run the files in `supabase/migrations/` in order in the SQL editor (or `supabase db push`). The second and third add the team role, trader checks, photos, messages, problem reports, reported reviews and the waiting list; the app code on `supabase-version` doesn't use these yet.
 3. For quick demos, turn off **Authentication → Sign In / Providers → Email → Confirm email**, so new accounts can log in straight away. If you leave it on, set **Authentication → URL Configuration → Site URL** to your deployed URL.
 4. Copy `.env.example` to `.env.local` and fill in the project URL and publishable key.
 5. `npm install && npm run dev`, then open http://localhost:3000.
@@ -48,8 +65,8 @@ On Vercel, add the same two environment variables to the project.
 
 ## Not built yet
 
-- Real card payments (e.g. Stripe Connect) and holding funds until sign-off
-- Email/SMS/push notifications (alerts are in-app only)
-- Photos on jobs and invoices
-- Identity, insurance and accreditation checks (TrustMark, Gas Safe, NICEIC)
-- Messaging between customer and trader, disputes
+- Real card payments (Stripe Connect) and holding funds until sign-off. Needs the company's Stripe account.
+- Sending real emails, SMS and push notifications. Needs an email provider and the domain.
+- Connecting the new features to the database version (the tables and permissions exist in `supabase/migrations/`).
+- Automatic Companies House lookup (free government API, needs a key). Other registers (TrustMark, Gas Safe, NICEIC, Buy With Confidence) have no public API, so the team checks them by hand from `/admin`.
+- Rate limiting on the waiting-list form.

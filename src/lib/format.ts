@@ -34,3 +34,19 @@ export function toPence(input: FormDataEntryValue | null): number | null {
   if (!Number.isFinite(n) || n <= 0 || n > 1_000_000) return null;
   return Math.round(n * 100);
 }
+
+/** "SE15 4QN" → "SE15"; "se15" → "SE15". */
+export function outward(postcode: string | null | undefined) {
+  return (postcode ?? "").trim().toUpperCase().split(/\s+/)[0] ?? "";
+}
+
+/** "SE15 4QN" → "SE" (the postcode area, roughly a town or part of a city). */
+export function postcodeArea(postcode: string | null | undefined) {
+  return /^[A-Z]+/.exec(outward(postcode))?.[0] ?? "";
+}
+
+/** Whether a job's postcode is within reach: same district, same area, or anywhere. */
+export function near(jobPostcode: string, base: string | null | undefined, reach: "district" | "area" | "all") {
+  if (reach === "all" || !base) return true;
+  return reach === "district" ? outward(jobPostcode) === outward(base) : postcodeArea(jobPostcode) === postcodeArea(base);
+}
